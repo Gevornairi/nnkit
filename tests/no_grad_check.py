@@ -11,8 +11,17 @@ as before. Exits non-zero if any check fails.
 
 import numpy as np
 
-from nnkit.base import asarray, grad_enabled, no_grad, normal, seed, to_numpy
+from nnkit.base import (
+    asarray,
+    grad_enabled,
+    no_grad,
+    normal,
+    seed,
+    to_numpy,
+    uniform,
+)
 from nnkit.layers import (
+    DeformableAttention,
     Embedding,
     GELUFeedForward,
     L2Norm,
@@ -34,6 +43,7 @@ CACHES = ("_x", "_cache", "_gate_cache", "attn_weights")
 def cases():
     seed(0)
     one = lambda m, x: m.forward(x)
+    boxes, value = uniform(0.2, 0.8, (2, 5, 4)), normal(1.0, (2, 6, D))  # 2 x 3 map
     return [
         ("Linear", Linear(D, D, bias=True), one),
         ("LayerScale", LayerScale(D, init=0.5), one),
@@ -44,6 +54,11 @@ def cases():
         ("GELUFeedForward", GELUFeedForward(D, 32), one),
         ("MoEFeedForward", MoEFeedForward(D, 4, 32, top_k=2, dropout=0.0), one),
         ("TiedProjection", TiedProjection(Embedding(32, D)), one),
+        (
+            "DeformableAttention",
+            DeformableAttention(D, 4, 2),
+            lambda m, x: m.forward(x, boxes, value, (2, 3)),
+        ),
         (
             "MultiHeadAttention",
             MultiHeadAttention(D, 4, 0.0, None, qk_norm=True, gate="elementwise"),

@@ -1,6 +1,7 @@
 """Neural network layers with hand-written forward and backward passes."""
 
 from .decoder_layer import DecoderLayer
+from .deformable_attention import DeformableAttention
 from .drop_path import DropPath
 from .dropout import Dropout
 from .embedding import Embedding
@@ -21,6 +22,7 @@ from .tied_projection import TiedProjection
 
 __all__ = [
     "DecoderLayer",
+    "DeformableAttention",
     "DropPath",
     "Dropout",
     "Embedding",
