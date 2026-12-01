@@ -25,6 +25,9 @@ class RoPE2D(Module):
     ``exp(uniform(-log 2, log 2))``.
     """
 
+    # set by set_grid before the call; compile_fn reads them on every call
+    call_inputs = ("cos", "sin")
+
     def __init__(self, d_k: int, base: float = 100.0) -> None:
         super().__init__()
         if d_k % 4:

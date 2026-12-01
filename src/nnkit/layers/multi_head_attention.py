@@ -78,6 +78,8 @@ class MultiHeadAttention(Module):
     mask broadcastable to (batch, n_heads, T_q, T_k) -> (batch, T_q, d_model).
     """
 
+    call_outputs = ("max_score",)  # compile_fn hands the monitor's value back
+
     def __init__(
         self,
         d_model: int,

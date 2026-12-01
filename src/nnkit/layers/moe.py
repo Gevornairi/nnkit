@@ -43,6 +43,10 @@ class MoEFeedForward(Module):
     after each optimizer step to nudge ``b`` toward balanced load.
     """
 
+    # the routing counts the bias update reads, carried through compile_fn's calls
+    call_inputs = ("load",)
+    call_outputs = ("load",)
+
     def __init__(
         self,
         d_model: int,

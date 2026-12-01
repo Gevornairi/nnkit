@@ -46,10 +46,20 @@ DTYPE = getattr(xp, _dtype_name)  # float dtype of parameters and activations
 INT = xp.int32  # dtype of token ids
 
 _np_rng = np.random.default_rng()
+_tracing = False  # set while compile_fn traces a function (see base/compile.py)
 
 
 def seed(s: int) -> None:
-    """Seed the random generator of the active backend."""
+    """Seed the random generator of the active backend.
+
+    Not allowed inside a function ``compile_fn`` is tracing: the trace would
+    fix that one key into every call. Seed before the call instead.
+    """
+    if _tracing:
+        raise RuntimeError(
+            "seed() inside a compiled function would fix one random key into "
+            "every call: seed before calling it"
+        )
     global _np_rng
     _np_rng = np.random.default_rng(s)
     if BACKEND in ("mlx", "cupy"):

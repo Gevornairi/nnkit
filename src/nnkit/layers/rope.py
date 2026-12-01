@@ -18,6 +18,8 @@ class RoPE(Module):
     has no parameters and no cache, so one instance can serve every layer.
     """
 
+    call_inputs = ("cos", "sin")  # compile_fn reads the tables on every call
+
     def __init__(self, d_k: int, max_len: int = 5000, base: float = 10000.0) -> None:
         super().__init__()
         if d_k % 2:

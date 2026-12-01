@@ -19,7 +19,15 @@ class Module:
     Subclasses must call ``register_params`` / ``register_buffers`` /
     ``register_modules`` for every parameter, buffer and child; ``parameters``,
     ``buffers``, ``train``/``eval`` and checkpointing only see what was registered.
+
+    ``call_inputs`` and ``call_outputs`` name array attributes, other than
+    parameters and buffers, that ``compile_fn`` passes into every compiled call
+    (state set before the forward, such as RoPE tables) or back out of it
+    (state the forward leaves for the caller, such as attention's ``max_score``).
     """
+
+    call_inputs: tuple[str, ...] = ()
+    call_outputs: tuple[str, ...] = ()
 
     def __init__(self) -> None:
         self._params: list[Param] = []

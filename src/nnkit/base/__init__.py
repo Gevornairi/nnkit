@@ -19,6 +19,7 @@ from .backend import (
     xp,
 )
 from .buffer import Buffer
+from .compile import compile_fn
 from .kv_cache import KVCache
 from .masking import (
     causal_mask,
@@ -43,6 +44,7 @@ __all__ = [
     "asarray",
     "causal_mask",
     "chunked_causal_mask",
+    "compile_fn",
     "decoder_mask",
     "document_causal_mask",
     "grad_enabled",
