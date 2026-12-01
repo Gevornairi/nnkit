@@ -1,6 +1,6 @@
 """Layer normalisation."""
 
-from ..base.backend import Array, xp
+from ..base.backend import Array, grad_enabled, xp
 from ..base.module import Module
 from ..base.param import Param
 
@@ -26,7 +26,7 @@ class LayerNorm(Module):
             (centered * centered).mean(axis=-1, keepdims=True) + self.eps
         )
         x_hat = centered * inv_std
-        self._cache = (x_hat, inv_std)
+        self._cache = (x_hat, inv_std) if grad_enabled() else None
 
         return self.gain.value * x_hat + self.bias.value
 

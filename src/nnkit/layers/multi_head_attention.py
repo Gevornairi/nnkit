@@ -5,7 +5,7 @@ import math
 
 from ..activations.sigmoid import sigmoid, sigmoid_backward
 from ..activations.softmax import softmax, softmax_backward
-from ..base.backend import Array, xp
+from ..base.backend import Array, grad_enabled, xp
 from ..base.kv_cache import KVCache
 from ..base.module import Module
 from ..base.param import Param
@@ -157,7 +157,8 @@ class MultiHeadAttention(Module):
             # gate logits from the query input: one per output dimension, or one per head
             self.w_g = Linear(d_model, d_model if gate == "elementwise" else n_heads)
             self.register_modules(self.w_g)
-        # attention probabilities of the last forward, (batch, n_heads, T_q, T_k), for plotting
+        # attention probabilities of the last forward, (batch, n_heads, T_q, T_k), for plotting;
+        # None after a forward under no_grad, so inference holds no attention matrices
         self.attn_weights: Array | None = None
         # largest unmasked score per head in the last forward, (n_heads,), for monitoring
         # the logit growth that QK-Norm (or QK-clip) guards against
@@ -274,15 +275,17 @@ class MultiHeadAttention(Module):
 
         if self.gate != "none":
             g = sigmoid(self._gate_heads(self.w_g.forward(query_in)))
-            self._gate_cache = (context, g)
+            self._gate_cache = (context, g) if grad_enabled() else None
             context = context * g
 
         out = self.w_o.forward(self._merge_heads(context))
-        self.attn_weights = attn
+        self.attn_weights = attn if grad_enabled() else None
         # q and k are cached after RoPE / QK-Norm / temp scaling: d_scores is w.r.t. the final q and k
         # (a decoding forward saves nothing, so a backward after it fails loudly)
         self._cache = (
-            None if kv_cache is not None else (q, k, v, probs, attn_dropped, mask)
+            None
+            if kv_cache is not None or not grad_enabled()
+            else (q, k, v, probs, attn_dropped, mask)
         )
 
         return out

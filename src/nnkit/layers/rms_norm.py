@@ -1,6 +1,6 @@
 """Root-mean-square layer normalisation."""
 
-from ..base.backend import Array, xp
+from ..base.backend import Array, grad_enabled, xp
 from ..base.module import Module
 from ..base.param import Param
 
@@ -24,7 +24,7 @@ class RMSNorm(Module):
     def forward(self, x: Array) -> Array:
         inv_rms = 1.0 / xp.sqrt((x * x).mean(axis=-1, keepdims=True) + self.eps)
         x_hat = x * inv_rms
-        self._cache = (x_hat, inv_rms)
+        self._cache = (x_hat, inv_rms) if grad_enabled() else None
 
         return x_hat if self.gain is None else self.gain.value * x_hat
 

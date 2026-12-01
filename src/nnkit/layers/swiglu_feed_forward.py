@@ -1,7 +1,7 @@
 """SwiGLU position-wise feed-forward network."""
 
 from ..activations.silu import SiLU
-from ..base.backend import Array
+from ..base.backend import Array, grad_enabled
 from ..base.module import Module
 from .dropout import Dropout
 from .linear import Linear
@@ -30,7 +30,7 @@ class SwiGLUFeedForward(Module):
     def forward(self, x: Array) -> Array:
         gate = self.silu.forward(self.w_gate.forward(x))
         up = self.w_up.forward(x)
-        self._cache = (gate, up)
+        self._cache = (gate, up) if grad_enabled() else None
 
         return self.w_down.forward(self.dropout.forward(gate * up))
 

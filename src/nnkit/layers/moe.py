@@ -7,6 +7,7 @@ from ..base.backend import (
     DTYPE,
     Array,
     asarray,
+    grad_enabled,
     scatter_add,
     to_numpy,
     top_k_indices,
@@ -98,7 +99,9 @@ class MoEFeedForward(Module):
 
         if self.training:
             self.load = self.load + mask.sum(axis=0)
-        self._cache = (s, mask, denom, g, expert_cache, shape)
+        self._cache = (
+            (s, mask, denom, g, expert_cache, shape) if grad_enabled() else None
+        )
 
         return y.reshape(shape)
 

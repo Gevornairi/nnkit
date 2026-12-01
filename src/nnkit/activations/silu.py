@@ -1,6 +1,6 @@
 """SiLU (swish) activation."""
 
-from ..base.backend import Array
+from ..base.backend import Array, grad_enabled
 from ..base.module import Module
 from .sigmoid import sigmoid
 
@@ -14,7 +14,7 @@ class SiLU(Module):
 
     def forward(self, z: Array) -> Array:
         s = sigmoid(z)
-        self._cache = (z, s)
+        self._cache = (z, s) if grad_enabled() else None
 
         return z * s
 

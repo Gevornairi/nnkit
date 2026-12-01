@@ -1,6 +1,6 @@
 """Output projection that reuses an Embedding's table (tied input/output embeddings)."""
 
-from ..base.backend import Array
+from ..base.backend import Array, grad_enabled
 from ..base.module import Module
 from .embedding import Embedding
 
@@ -22,7 +22,7 @@ class TiedProjection(Module):
         self._x: Array | None = None
 
     def forward(self, x: Array) -> Array:
-        self._x = x
+        self._x = x if grad_enabled() else None
 
         return x @ self.weight.value.T
 

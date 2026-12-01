@@ -18,6 +18,8 @@ before ``nnkit`` is imported:
 
 import math
 import os
+from collections.abc import Iterator
+from contextlib import contextmanager
 from typing import Any
 
 import numpy as np
@@ -140,3 +142,28 @@ def top_k_indices(x: Array, k: int) -> Array:
     Shape (..., n) -> (..., k). Ties are broken arbitrarily.
     """
     return xp.argpartition(-x, k - 1, axis=-1)[..., :k]
+
+
+_grad_enabled = True
+
+
+def grad_enabled() -> bool:
+    """Whether forward passes keep what their backward needs (see ``no_grad``)."""
+    return _grad_enabled
+
+
+@contextmanager
+def no_grad() -> Iterator[None]:
+    """Forward passes inside keep nothing for backward: inference holds no activations.
+
+    Outputs are unchanged, and caches left by an earlier forward are dropped,
+    so their memory is freed. A backward after a forward run inside raises
+    "backward() called before forward()". Nests, and restores the previous
+    setting on exit, also after an exception.
+    """
+    global _grad_enabled
+    previous, _grad_enabled = _grad_enabled, False
+    try:
+        yield
+    finally:
+        _grad_enabled = previous

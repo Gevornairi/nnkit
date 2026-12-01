@@ -2,7 +2,7 @@
 
 import math
 
-from ..base.backend import Array, uniform, xp
+from ..base.backend import Array, grad_enabled, uniform, xp
 from ..base.module import Module
 from ..base.param import Param
 
@@ -27,7 +27,7 @@ class Linear(Module):
         self._x: Array | None = None
 
     def forward(self, x: Array) -> Array:
-        self._x = x
+        self._x = x if grad_enabled() else None
         y = x @ self.weight.value
 
         if self.bias is not None:

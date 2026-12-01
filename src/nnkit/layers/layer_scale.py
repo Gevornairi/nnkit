@@ -1,6 +1,6 @@
 """LayerScale: a learned per-channel scale on a residual branch."""
 
-from ..base.backend import Array, xp
+from ..base.backend import Array, grad_enabled, xp
 from ..base.module import Module
 from ..base.param import Param
 
@@ -19,7 +19,7 @@ class LayerScale(Module):
         self._x: Array | None = None
 
     def forward(self, x: Array) -> Array:
-        self._x = x
+        self._x = x if grad_enabled() else None
 
         return self.gamma.value * x
 

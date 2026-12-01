@@ -1,6 +1,6 @@
 """Parameter-free L2 normalisation."""
 
-from ..base.backend import Array, xp
+from ..base.backend import Array, grad_enabled, xp
 from ..base.module import Module
 
 
@@ -21,7 +21,7 @@ class L2Norm(Module):
     def forward(self, x: Array) -> Array:
         inv_norm = 1.0 / xp.sqrt((x * x).sum(axis=-1, keepdims=True) + self.eps)
         y = x * inv_norm
-        self._cache = (y, inv_norm)
+        self._cache = (y, inv_norm) if grad_enabled() else None
 
         return y
 

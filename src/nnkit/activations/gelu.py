@@ -2,7 +2,7 @@
 
 import math
 
-from ..base.backend import Array, erf, xp
+from ..base.backend import Array, erf, grad_enabled, xp
 from ..base.module import Module
 
 
@@ -19,7 +19,7 @@ class GELU(Module):
 
     def forward(self, z: Array) -> Array:
         cdf = 0.5 * (1.0 + erf(z * (1.0 / math.sqrt(2.0))))
-        self._cache = (z, cdf)
+        self._cache = (z, cdf) if grad_enabled() else None
 
         return z * cdf
 
