@@ -8,7 +8,8 @@ and through compile_fn, and the outputs, gradients and max_score must match.
 Then: DropPath draws new masks every call and seed() reproduces them; parameter
 updates, new RoPE tables and new shapes reach later calls; gradients
 accumulate; train, eval and no_grad each get the right graph; no layer keeps a
-placeholder array; set_grid() or seed() inside a compiled function raise and
+placeholder array, nor non-array state (dropout's identity marker,
+PatchEmbedding's shape) that would let a later backward run; set_grid() or seed() inside a compiled function raise and
 leave the model usable; MoE's dense dispatch and its load carry through.
 MLX only: on NumPy and CuPy compile_fn returns the function unchanged.
 Exits non-zero if any check fails.
@@ -26,12 +27,14 @@ from nnkit.base import (
     to_numpy,
     xp,
 )
+from nnkit.base.module import CACHE_ATTRS
 from nnkit.layers import (
     DropPath,
     LayerNorm,
     LayerScale,
     MoEFeedForward,
     MultiHeadAttention,
+    PatchEmbedding,
     RMSNorm,
     RoPE2D,
     SwiGLUFeedForward,
@@ -206,7 +209,7 @@ def check_nothing_left() -> None:
             for leaf in v if isinstance(v, (list, tuple)) else (v,):
                 if isinstance(leaf, xp.array):
                     to_numpy(leaf)  # a placeholder raises here
-        for name in ("_x", "_cache", "_gate_cache", "_mask", "attn_weights"):
+        for name in CACHE_ATTRS:
             assert getattr(m, name, None) is None, f"{type(m).__name__}.{name} kept"
     for p in net.parameters():
         to_numpy(p.value), to_numpy(p.grad)
@@ -215,6 +218,28 @@ def check_nothing_left() -> None:
         raise AssertionError("backward after a compiled call ran")
     except RuntimeError:
         pass
+
+
+def check_non_array_state() -> None:
+    """Non-array state a trace leaves is reset too: dropout's identity marker, PatchEmbedding's shape."""
+    seed(0)
+    x = normal(1.0, (2, 5, D))
+    drop = DropPath(0.5)
+    f = compile_fn(lambda t: drop.forward(t), drop)
+    f(x)
+    drop.eval()
+    f(x)  # traces the eval graph, whose forward sets the identity marker
+    drop.train()
+    f(x)  # reuses the train graph: no Python forward runs to reset the marker
+    assert drop._mask is None, f"DropPath._mask kept {drop._mask!r}"
+    try:
+        drop.backward(x)
+        raise AssertionError("DropPath backward after a compiled call ran")
+    except RuntimeError:
+        pass
+    patch = PatchEmbedding(2, 3, D)
+    compile_fn(lambda t: patch.forward(t), patch)(normal(1.0, (2, 4, 4, 3)))
+    assert patch._shape is None, f"PatchEmbedding._shape kept {patch._shape}"
 
 
 def check_modes() -> None:
@@ -303,6 +328,7 @@ def main() -> int:
         check_accumulate,
         check_tables_and_shapes,
         check_nothing_left,
+        check_non_array_state,
         check_modes,
         check_set_grid_inside,
         check_seed_inside,

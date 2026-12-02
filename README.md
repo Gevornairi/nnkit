@@ -80,6 +80,13 @@ uv run python -m tests.compile_check
 
 Every release is a git tag. Newest first; **Changed** marks behaviour that code built on an earlier version may notice.
 
+### v0.15.1 (2026-12-02)
+
+- A backward after `Module.drop_caches()` now raises for `Dropout` and `DropPath` even when their last forward was the identity (eval mode, `p = 0`); before, it returned `dy`. Their identity marker now lives in `_mask`, so `drop_caches` clears it.
+- `compile_fn` resets non-array state after each call too (dropout's identity marker, `PatchEmbedding`'s input shape), so a `DropPath` backward outside the compiled call raises instead of silently returning `dy` after a switch between train and eval graphs.
+- `MultiHeadAttention`'s docstring says to run KV-cached decoding under `no_grad`.
+- `compile_check` and `no_grad_check` cover both cases.
+
 ### v0.15.0 (2026-12-02)
 
 - `no_grad` now covers the places inference still kept activations:

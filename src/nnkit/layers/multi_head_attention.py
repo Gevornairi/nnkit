@@ -72,7 +72,8 @@ class MultiHeadAttention(Module):
     With a ``KVCache`` (self-attention only), ``forward`` decodes incrementally:
     see ``KVCache``. The mask then covers the cached keys too,
     (..., T_q, cache.length + T_q). A cached forward is inference-only and
-    cannot be followed by ``backward``.
+    cannot be followed by ``backward``. Run decoding under ``no_grad``, as
+    ``sample_batch`` does, or every layer keeps the activations of the last step.
 
     Shapes: query_in (batch, T_q, d_model), kv_in (batch, T_k, d_model),
     mask broadcastable to (batch, n_heads, T_q, T_k) -> (batch, T_q, d_model).

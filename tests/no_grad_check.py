@@ -8,7 +8,8 @@ after the no_grad forward (so the memory is freed), a backward after it must
 raise instead of using stale activations, and outside no_grad training works
 as before. Layers with dropout also run in train mode, where their masks must
 not survive no_grad either. Then: MoE experts that get no tokens drop what an
-earlier forward left and no_grad leaves the routing load alone, and
+earlier forward left and no_grad leaves the routing load alone, a backward
+after drop_caches raises (also after an identity dropout forward), and
 sample_batch keeps no activations. Exits non-zero if any check fails.
 """
 
@@ -139,6 +140,24 @@ def check_moe_unrouted() -> None:
     )
 
 
+def check_drop_caches() -> None:
+    """drop_caches frees everything, so a backward after it raises, also after an identity forward."""
+    seed(0)
+    x = normal(1.0, (2, 5, D))
+    for layer in (Dropout(0.5), DropPath(0.5), SwiGLUFeedForward(D, 32, 0.0)):
+        for train in (True, False):
+            name = f"{type(layer).__name__}, {'train' if train else 'eval'}"
+            layer.train(train)
+            layer.forward(x)
+            layer.drop_caches()
+            assert not cached(layer), f"{name}: drop_caches left {cached(layer)}"
+            try:
+                layer.backward(x)
+                raise AssertionError(f"{name}: backward after drop_caches ran")
+            except RuntimeError:
+                pass
+
+
 def check_sample_batch() -> None:
     """Prefill and decoding inside sample_batch keep no activations."""
     seed(0)
@@ -183,6 +202,7 @@ def main() -> int:
     ]
     checks += [
         ("check_moe_unrouted", check_moe_unrouted, ()),
+        ("check_drop_caches", check_drop_caches, ()),
         ("check_sample_batch", check_sample_batch, ()),
         ("check_flag", check_flag, ()),
     ]

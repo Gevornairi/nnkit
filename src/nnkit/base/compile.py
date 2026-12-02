@@ -5,7 +5,7 @@ from typing import Any
 
 from . import backend
 from .backend import BACKEND, grad_enabled, xp
-from .module import Module
+from .module import CACHE_ATTRS, Module
 
 
 def compile_fn(fn: Callable[..., Any], *modules: Module) -> Callable[..., Any]:
@@ -123,6 +123,12 @@ def compile_fn(fn: Callable[..., Any], *modules: Module) -> Callable[..., Any]:
             # also after a failed trace, so no layer keeps a placeholder
             for m, a in touched.values():
                 setattr(m, a, None)
+            # also non-array state (dropout's identity marker, PatchEmbedding's shape),
+            # so a backward outside the compiled call raises
+            for m in mods:
+                for a in CACHE_ATTRS:
+                    if getattr(m, a, None) is not None:
+                        setattr(m, a, None)
             for p, v, g in zip(params, values, new_grads, strict=True):
                 p.value, p.grad = v, g
             for b, v in zip(buffers, new_bufs, strict=True):
