@@ -7,8 +7,10 @@ Built as the shared foundation for from-scratch paper implementations (`transfor
 ## Installation
 
 ```sh
-uv add git+https://github.com/Gevornairi/nnkit --tag v0.9.0 --extra cuda
+uv add git+https://github.com/Gevornairi/nnkit --tag vX.Y.Z --extra cuda
 ```
+
+Replace `vX.Y.Z` with a release from the [changelog](#changelog) (the latest is at the top), and drop `--extra cuda` on a Mac. Pinning a tag keeps a project on a known version while `main` moves on.
 
 For co-developing nnkit alongside a paper repo, point `[tool.uv.sources]` at a local checkout instead:
 
@@ -73,3 +75,107 @@ uv run python -m tests.no_grad_check
 # compile_fn gives the plain results and leaves no stale state (MLX)
 uv run python -m tests.compile_check
 ```
+
+## Changelog
+
+Every release is a git tag. Newest first; **Changed** marks behaviour that code built on an earlier version may notice.
+
+### v0.15.0 (2026-12-02)
+
+- `no_grad` now covers the places inference still kept activations:
+  - `Dropout` and `DropPath` keep no mask under `no_grad`, so train-mode inference (rollouts, MC dropout) no longer holds attention-sized dropout masks.
+  - `MoEFeedForward` experts that get no tokens drop the caches an earlier forward left, and sparse dispatch keeps no per-expert inputs and outputs under `no_grad`.
+  - `PatchEmbedding` keeps no input shape under `no_grad`.
+  - `sample_batch` runs `step` under `no_grad`, so prefill and decoding keep no activations.
+  - A KV-cached attention forward keeps no gate cache.
+- `Module.drop_caches()` frees every backward cache in a module tree; `CACHE_ATTRS` lists the attributes it clears.
+- **Changed:** `Dropout` / `DropPath` `backward` raises after a `no_grad` forward or with no forward, like every other layer, instead of returning `dy`. An identity forward (eval mode, `p = 0`) still passes `dy` through.
+- **Changed:** forwards under `no_grad` no longer add to `MoEFeedForward.load`.
+- `tests/no_grad_check.py` runs the dropout layers in train mode and covers `PatchEmbedding`, unrouted MoE experts and `sample_batch`.
+
+### v0.14.0 (2026-12-01)
+
+- `DeformableAttention`: single-scale deformable cross-attention, as in LW-DETR's decoder: a few bilinearly sampled points per head around a reference point or box.
+- Detection losses: `sigmoid_bce` (per-class, with soft targets, weights and a mask for unlabelled classes), `sigmoid_focal_loss`, `box_l1_loss`, `giou_loss`.
+- `tests/detection_check.py`: gradient checks, sampling against its definition, and `compile_fn`.
+
+### v0.13.0 (2026-12-01)
+
+- `compile_fn(fn, *modules)`: forward and backward passes under `mx.compile`, traced once per input shape and mode. Parameters, gradients, buffers, declared call inputs (RoPE tables) and MLX's random state go in; gradients, buffers, declared call outputs (`max_score`, MoE `load`) and the random state come out. Train/eval and `no_grad` each get their own graph. A no-op on NumPy and CuPy.
+- Arrays a trace leaves on layers are reset to `None`, and `set_grid()` or `seed()` inside a compiled function raise.
+- On an M1 Max, a ViT-S training chunk runs 1.20x faster and `no_grad` inference at 224 px 1.5x faster, with the same results.
+- `tests/compile_check.py`.
+
+### v0.12.0 (2026-12-01)
+
+- `no_grad()` and `grad_enabled()`: forwards inside `with no_grad():` store nothing for backward and drop caches left by an earlier forward. Outputs are unchanged; a backward afterwards raises.
+- **Changed:** `MultiHeadAttention.attn_weights` is `None` after a forward under `no_grad`.
+- `tests/no_grad_check.py`.
+
+### v0.11.0 (2026-11-12)
+
+- `MultiHeadAttention.max_score`: each head's largest unmasked score from the last forward, for monitoring the logit growth that QK-Norm caps at √d_k.
+- Gradient check for a ViT block with differential attention and `RoPE2D`.
+
+### v0.10.0 (2026-11-12)
+
+- LeJEPA losses: `sigreg_loss` with `random_directions` (pushes each batch of embeddings towards an isotropic Gaussian with the sliced Epps-Pulley statistic) and `view_invariance_loss` (pulls every view towards the global views' mean).
+
+### v0.9.0 (2026-11-12)
+
+- Vision layers: `PatchEmbedding`, `RoPE2D` (DINOv3 axial 2-D RoPE), `LayerNorm`, `LayerScale`, `DropPath`, `GELUFeedForward`, `GELU`.
+- An optional bias on `Linear`, and q/v/o biases on `MultiHeadAttention`.
+- Self-distillation: `soft_cross_entropy` (DINO/iBOT), `koleo_loss`, `gram_loss`, `ema_update`, `sinkhorn_knopp`.
+- CuPy backend for NVIDIA GPUs (`NNKIT_BACKEND=cupy`), with a `cuda` extra.
+- `tests/vision_check.py`.
+
+### v0.8.0 (2026-11-02)
+
+- `KVCache` and `MultiHeadAttention.forward(..., kv_cache=...)` for incremental decoding; `RoPE.forward(x, offset)`. A cached forward saves nothing for backward.
+- `sample_batch`: batched temperature sampling from a KV-cached model, greedy at temperature 0.
+- GRPO: `GRPOLoss` (with an optional k3 KL penalty to a frozen reference), `group_advantages` (GRPO, or Dr. GRPO with `scale_std=False`), `token_logp`.
+- `tests/cache_check.py`.
+
+### v0.7.0 (2026-10-27)
+
+- Packed-stream batching for language-model pretraining: `window_starts`, `packed_batch` / `packed_batches`, and `document_ids` for `document_causal_mask`.
+- `tests/packing_check.py`.
+
+### v0.6.0 (2026-10-26)
+
+- `Muon` optimiser (Newton-Schulz orthogonalised momentum, scaled to match AdamW's update RMS) with `split_muon_params`.
+- `WSDSchedule`: warmup, stable, then a short linear or 1 − √ decay.
+- `z_loss`: keeps the softmax normaliser near 1.
+- Gated attention: `MultiHeadAttention(gate="elementwise" | "headwise")`.
+- `tests/optim_check.py`.
+
+### v0.5.0 (2026-10-22)
+
+- Masks: `chunked_causal_mask`, `sliding_window_mask`, `document_causal_mask`.
+- `Embedding(scale=False)` and `TiedProjection` (output logits from the embedding table, sharing its gradient).
+- `MoEFeedForward(gate_input=True)`: Llama 4's gating on the expert input.
+- `tests/mask_check.py`.
+
+### v0.4.0 (2026-10-20)
+
+- `MoEFeedForward`: shared + top-k routed experts, sigmoid gating, optional gate normalisation, bias-based load balancing (`update_bias`), sparse dispatch with `dispatch="dense"` as the reference.
+- `Buffer` (non-trainable state saved in checkpoints), `Module.buffers()` and `Module.modules()`, `top_k_indices`.
+- `sigmoid` / `sigmoid_backward` and `softcap` / `softcap_backward` (logit soft-capping).
+- **Changed:** `load_state` checks parameter and buffer counts and shapes separately and rejects mismatched architectures; checkpoints without buffers still load.
+
+### v0.3.0 (2026-10-20)
+
+- `MultiHeadAttention`: QK-Norm (after RoPE without a gain, before RoPE with `qk_norm_gain`), Llama 4's NoPE temperature scaling (`attn_scale_alpha` / `attn_scale_floor`), and differential attention (`diff_attn`, with `diff_lambda_init`).
+- `RMSNorm(gain=False)` and `L2Norm`; `EncoderLayer` / `DecoderLayer` pass `qk_norm` through.
+
+### v0.2.0 (2026-10-19)
+
+- `nnkit.training`: `Prefetcher` (batches on a background thread, producer errors re-raised), `save_checkpoint` / `load_checkpoint` / `read_checkpoint_metadata` (model, optimizer state and metadata in one `.npz`).
+- `tests/training_check.py`.
+
+### v0.1.0 (2026-10-19)
+
+- First release: MLX / NumPy backend, `Module`, `Param`, attention masks (`padding_mask`, `causal_mask`, `decoder_mask`).
+- `SiLU`, `softmax`, `log_softmax`; `Linear`, `Embedding`, `Dropout`, `RMSNorm`, `RoPE`, `SwiGLUFeedForward`, `MultiHeadAttention` (GQA/MQA), `EncoderLayer`, `DecoderLayer`.
+- `LabelSmoothingLoss`; `AdamW` (global-norm clipping), `CosineSchedule`, `NoamSchedule`.
+- `tests/gradcheck.py`.
