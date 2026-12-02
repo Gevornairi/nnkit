@@ -6,6 +6,10 @@ from .backend import Array, asarray, to_numpy, xp
 from .buffer import Buffer
 from .param import Param
 
+# where layers keep what their backward needs (and attention's probabilities for plotting);
+# None means nothing is kept, so a backward raises
+CACHE_ATTRS = ("_x", "_cache", "_gate_cache", "_mask", "_shape", "attn_weights")
+
 
 class Module:
     """A node in the model tree with its own parameters and child modules.
@@ -162,3 +166,10 @@ class Module:
         visit(self)
 
         return out
+
+    def drop_caches(self) -> None:
+        """Free what forward passes in this subtree kept for backward; a backward after it raises."""
+        for m in self.modules():
+            for a in CACHE_ATTRS:
+                if getattr(m, a, None) is not None:
+                    setattr(m, a, None)

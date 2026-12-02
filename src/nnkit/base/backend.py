@@ -18,7 +18,7 @@ before ``nnkit`` is imported:
 
 import math
 import os
-from collections.abc import Iterator
+from collections.abc import Generator
 from contextlib import contextmanager
 from typing import Any
 
@@ -163,7 +163,7 @@ def grad_enabled() -> bool:
 
 
 @contextmanager
-def no_grad() -> Iterator[None]:
+def no_grad() -> Generator[None]:
     """Forward passes inside keep nothing for backward: inference holds no activations.
 
     Outputs are unchanged, and caches left by an earlier forward are dropped,

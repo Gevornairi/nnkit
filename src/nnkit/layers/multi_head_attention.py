@@ -167,6 +167,7 @@ class MultiHeadAttention(Module):
         self.max_score: Array | None = None
 
         self._cache = None
+        self._gate_cache: tuple[Array, Array] | None = None
 
     def _split_heads(self, x: Array, n_heads: int) -> Array:
         """(batch, T, n_heads * d_k) -> (batch, n_heads, T, d_k)."""
@@ -270,6 +271,8 @@ class MultiHeadAttention(Module):
         else:
             attn = probs
 
+        keep = grad_enabled() and kv_cache is None
+
         attn_dropped = self.attn_dropout.forward(attn)
         context = attn_dropped @ v
         if self.diff_attn:
@@ -277,18 +280,14 @@ class MultiHeadAttention(Module):
 
         if self.gate != "none":
             g = sigmoid(self._gate_heads(self.w_g.forward(query_in)))
-            self._gate_cache = (context, g) if grad_enabled() else None
+            self._gate_cache = (context, g) if keep else None
             context = context * g
 
         out = self.w_o.forward(self._merge_heads(context))
         self.attn_weights = attn if grad_enabled() else None
         # q and k are cached after RoPE / QK-Norm / temp scaling: d_scores is w.r.t. the final q and k
         # (a decoding forward saves nothing, so a backward after it fails loudly)
-        self._cache = (
-            None
-            if kv_cache is not None or not grad_enabled()
-            else (q, k, v, probs, attn_dropped, mask)
-        )
+        self._cache = (q, k, v, probs, attn_dropped, mask) if keep else None
 
         return out
 
@@ -309,6 +308,8 @@ class MultiHeadAttention(Module):
         # the gate is computed from query_in, so its gradient is added to d_query_in below
         d_query_from_gate: Array | None = None
         if self.gate != "none":
+            if self._gate_cache is None:
+                raise RuntimeError("backward() called before forward()")
             ungated, g = self._gate_cache
             d_g = d_context * ungated
             if self.gate == "headwise":

@@ -1,6 +1,6 @@
 """Patch embedding: an image to a sequence of patch tokens."""
 
-from ..base.backend import Array
+from ..base.backend import Array, grad_enabled
 from ..base.module import Module
 from .linear import Linear
 
@@ -28,7 +28,7 @@ class PatchEmbedding(Module):
         p = self.patch_size
         if h % p or w % p:
             raise ValueError(f"image {h}x{w} is not divisible by patch_size={p}")
-        self._shape = x.shape
+        self._shape = x.shape if grad_enabled() else None
         patches = (
             x.reshape(b, h // p, p, w // p, p, c)
             .transpose(0, 1, 3, 2, 4, 5)

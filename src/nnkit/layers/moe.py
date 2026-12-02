@@ -101,7 +101,8 @@ class MoEFeedForward(Module):
 
         y = self.shared.forward(x) + routed
 
-        if self.training:
+        # inference tokens don't count towards balancing
+        if self.training and grad_enabled():
             self.load = self.load + mask.sum(axis=0)
         self._cache = (
             (s, mask, denom, g, expert_cache, shape) if grad_enabled() else None
@@ -185,7 +186,9 @@ class MoEFeedForward(Module):
         for e in range(self.n_experts):
             start = ends[e - 1] if e else 0
             if start == ends[e]:
-                continue  # no tokens: skipped in backward too, its cache is stale
+                # no tokens: backward skips it, so free what an earlier forward left
+                self.experts[e].drop_caches()
+                continue
             rows = asarray(tokens_by_expert[start : ends[e]])
             gate = g[rows, e][:, None]
             x_e = x[rows]
@@ -197,7 +200,9 @@ class MoEFeedForward(Module):
                 contribution = gate * out
             # a token goes to k experts, so results are accumulated, not assigned
             routed = scatter_add(routed, rows, contribution)
-            active.append((e, rows, gate, out, x_e))
+            # under no_grad each expert's x_e and out can be freed right away
+            if grad_enabled():
+                active.append((e, rows, gate, out, x_e))
         return routed, active
 
     def _dense_backward(self, dy: Array, g: Array, cache: Array) -> tuple[Array, Array]:

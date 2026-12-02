@@ -66,4 +66,10 @@ uv run python -m tests.optim_check
 # Deformable attention and the detection losses (gradients, sampling, compile_fn)
 uv run python -m tests.detection_check
 NNKIT_BACKEND=numpy NNKIT_DTYPE=float64 uv run python -m tests.detection_check
+
+# no_grad keeps no activations and changes no output (train and eval mode)
+uv run python -m tests.no_grad_check
+
+# compile_fn gives the plain results and leaves no stale state (MLX)
+uv run python -m tests.compile_check
 ```

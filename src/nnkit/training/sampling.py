@@ -4,7 +4,7 @@ from collections.abc import Callable
 
 import numpy as np
 
-from ..base.backend import Array, asarray, to_numpy
+from ..base.backend import Array, asarray, no_grad, to_numpy
 
 
 def sample_batch(
@@ -28,12 +28,19 @@ def sample_batch(
     are done keep being fed PAD, whose outputs are ignored, until all are done.
     ``temperature=0`` is greedy. Policy-gradient rollouts need ``temperature=1``,
     so the samples come from the distribution the loss differentiates.
+    ``step`` runs under ``no_grad``, so the model keeps no activations.
     """
     rng = rng if rng is not None else np.random.default_rng()
+
+    def run(ids: np.ndarray) -> Array:
+        # logits go to NumPy, so no gradient flows back: keep no activations
+        with no_grad():
+            return step(asarray(ids.astype(np.int32)))
+
     batch = prompts.shape[0]
     out = np.full((batch, max_new), pad_id, dtype=np.int32)
     done = np.zeros(batch, dtype=bool)
-    logits = step(asarray(prompts.astype(np.int32)))
+    logits = run(prompts)
     for i in range(max_new):
         last = to_numpy(logits[:, -1]).astype(np.float64)
         if temperature == 0:
@@ -51,6 +58,6 @@ def sample_batch(
         done |= token == eos_id
         if done.all() or i == max_new - 1:
             break
-        logits = step(asarray(token[:, None].astype(np.int32)))
+        logits = run(token[:, None])
 
     return out

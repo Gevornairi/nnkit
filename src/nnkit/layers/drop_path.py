@@ -1,6 +1,6 @@
 """Stochastic depth (drop path)."""
 
-from ..base.backend import Array, keep_mask
+from ..base.backend import Array, grad_enabled, keep_mask
 from ..base.module import Module
 
 
@@ -18,19 +18,28 @@ class DropPath(Module):
         if not 0.0 <= p < 1.0:
             raise ValueError(f"drop path p must be in [0, 1), got {p}")
         self.p = p
-        self._mask = None  # (batch, 1, ..., 1) scaled keep-mask, None if identity
+        self._mask = None  # (batch, 1, ..., 1) scaled keep-mask, None if not kept
+        # the last forward was the identity and kept for backward
+        self._identity = False
 
     def forward(self, x: Array) -> Array:
+        keep = grad_enabled()
         if not self.training or self.p == 0.0:
-            self._mask = None
+            self._mask, self._identity = None, keep
 
             return x
 
         shape = (x.shape[0],) + (1,) * (x.ndim - 1)
-        self._mask = keep_mask(1.0 - self.p, shape) * (1.0 / (1.0 - self.p))
+        mask = keep_mask(1.0 - self.p, shape) * (1.0 / (1.0 - self.p))
+        self._mask, self._identity = (mask if keep else None), False
 
-        return x * self._mask
+        return x * mask
 
     def backward(self, dy: Array) -> Array:
         """Same per-sample mask as the forward pass."""
-        return dy if self._mask is None else dy * self._mask
+        if self._identity:
+            return dy
+        if self._mask is None:
+            raise RuntimeError("backward() called before forward()")
+
+        return dy * self._mask
