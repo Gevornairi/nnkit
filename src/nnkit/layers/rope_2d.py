@@ -62,6 +62,19 @@ class RoPE2D(Module):
         self.cos = asarray(np.cos(angles), DTYPE)
         self.sin = asarray(np.sin(angles), DTYPE)
 
+    def phases(self) -> Array:
+        """The grid's angles as KoPE's starting phases: (T, d_k) = [cos | sin] of the d_k / 2 angles.
+
+        The prefix tokens get phase 0. Broadcast to (batch, n_heads, T, d_k) for
+        ``MultiHeadAttention.forward(phases=...)``; ``rotate_pairs`` by them is
+        this RoPE's rotation.
+        """
+        if self.cos is None or self.sin is None:
+            raise RuntimeError("call set_grid() before phases()")
+        return xp.concatenate(
+            [self.cos[:, : self.half], self.sin[:, : self.half]], axis=-1
+        )
+
     def _rotate_half(self, x: Array) -> Array:
         """[x1, x2] -> [-x2, x1], where x1 and x2 are the two halves of the last axis."""
         x1, x2 = x[..., : self.half], x[..., self.half :]

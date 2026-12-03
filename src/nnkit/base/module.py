@@ -8,7 +8,15 @@ from .param import Param
 
 # where layers keep what their backward needs (and attention's probabilities for plotting);
 # None means nothing is kept, so a backward raises
-CACHE_ATTRS = ("_x", "_cache", "_gate_cache", "_mask", "_shape", "attn_weights")
+CACHE_ATTRS = (
+    "_x",
+    "_cache",
+    "_gate_cache",
+    "_phase_cache",
+    "_mask",
+    "_shape",
+    "attn_weights",
+)
 
 
 class Module:

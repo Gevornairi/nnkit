@@ -74,11 +74,21 @@ uv run python -m tests.no_grad_check
 
 # compile_fn gives the plain results and leaves no stale state (MLX)
 uv run python -m tests.compile_check
+
+# KoPE: phase rotation in attention, the Kuramoto step and phase mixing
+uv run python -m tests.kope_check
+NNKIT_BACKEND=numpy NNKIT_DTYPE=float64 uv run python -m tests.kope_check
 ```
 
 ## Changelog
 
 Every release is a git tag. Newest first; **Changed** marks behaviour that code built on an earlier version may notice.
+
+### v0.16.0 (2026-12-02)
+
+- KoPE (Kuramoto oscillatory phase encoding), off by default: `MultiHeadAttention.forward(phases=...)` rotates queries, keys and (with `phase_values`, the default) values by per-token phases instead of RoPE, and `backward_phases` returns their gradient too (`backward` keeps its two-value return and raises after such a forward). `KuramotoCoupling` and `KuramotoStep` move the phases between layers, `PhaseMix` mixes them per head, and `RoPE2D.phases()` gives the starting phases.
+- `_phase_cache` joins `CACHE_ATTRS`, so `drop_caches` and `compile_fn` clear it.
+- `tests/kope_check` checks every gradient, the exact properties and `compile_fn`.
 
 ### v0.15.1 (2026-12-02)
 

@@ -7,6 +7,13 @@ from .dropout import Dropout
 from .embedding import Embedding
 from .encoder_layer import EncoderLayer
 from .gelu_feed_forward import GELUFeedForward
+from .kuramoto import (
+    KuramotoCoupling,
+    KuramotoStep,
+    PhaseMix,
+    inverse_phases,
+    rotate_pairs,
+)
 from .l2_norm import L2Norm
 from .layer_norm import LayerNorm
 from .layer_scale import LayerScale
@@ -28,6 +35,8 @@ __all__ = [
     "Embedding",
     "EncoderLayer",
     "GELUFeedForward",
+    "KuramotoCoupling",
+    "KuramotoStep",
     "L2Norm",
     "LayerNorm",
     "LayerScale",
@@ -35,10 +44,13 @@ __all__ = [
     "MoEFeedForward",
     "MultiHeadAttention",
     "PatchEmbedding",
+    "PhaseMix",
     "RMSNorm",
     "RoPE",
     "RoPE2D",
     "SwiGLUFeedForward",
     "TiedProjection",
     "diff_lambda_init",
+    "inverse_phases",
+    "rotate_pairs",
 ]

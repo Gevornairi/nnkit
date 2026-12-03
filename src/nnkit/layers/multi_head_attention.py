@@ -10,6 +10,7 @@ from ..base.kv_cache import KVCache
 from ..base.module import Module
 from ..base.param import Param
 from .dropout import Dropout
+from .kuramoto import inverse_phases, rotate_pairs, rotate_pairs_backward
 from .linear import Linear
 from .rms_norm import RMSNorm
 from .rope import RoPE
@@ -75,8 +76,18 @@ class MultiHeadAttention(Module):
     cannot be followed by ``backward``. Run decoding under ``no_grad``, as
     ``sample_batch`` does, or every layer keeps the activations of the last step.
 
+    With ``phases`` given to ``forward`` (KoPE, see ``nnkit.layers.kuramoto``;
+    off by default), queries and keys are rotated by each token's own phases
+    in place of RoPE, so ``rope`` must be None, and with ``phase_values``
+    (the default) values are rotated by the key token's phases and the
+    attention output rotated back by the query token's before the gate and
+    the output projection. Self-attention only, without a KV cache,
+    differential attention or grouped-query heads; run ``backward_phases``
+    after such a forward, which also returns the phases' gradient.
+
     Shapes: query_in (batch, T_q, d_model), kv_in (batch, T_k, d_model),
-    mask broadcastable to (batch, n_heads, T_q, T_k) -> (batch, T_q, d_model).
+    mask broadcastable to (batch, n_heads, T_q, T_k) -> (batch, T_q, d_model);
+    phases (batch, n_heads, T, d_k).
     """
 
     call_outputs = ("max_score",)  # compile_fn hands the monitor's value back
@@ -96,6 +107,7 @@ class MultiHeadAttention(Module):
         lambda_init: float = 0.8,
         gate: str = "none",
         bias: bool = False,
+        phase_values: bool = True,
     ) -> None:
         super().__init__()
         if d_model % n_heads:
@@ -167,8 +179,13 @@ class MultiHeadAttention(Module):
         # the logit growth that QK-Norm (or QK-clip) guards against
         self.max_score: Array | None = None
 
+        self.phase_values = phase_values
         self._cache = None
         self._gate_cache: tuple[Array, Array] | None = None
+        # with phases: (phases, q and k before rotation, v before rotation, context before rotating back)
+        self._phase_cache: (
+            tuple[Array, Array, Array, Array | None, Array | None] | None
+        ) = None
 
     def _split_heads(self, x: Array, n_heads: int) -> Array:
         """(batch, T, n_heads * d_k) -> (batch, n_heads, T, d_k)."""
@@ -228,11 +245,17 @@ class MultiHeadAttention(Module):
         kv_in: Array,
         mask: Array | None = None,
         kv_cache: KVCache | None = None,
+        phases: Array | None = None,
     ) -> Array:
         offset = 0 if kv_cache is None else kv_cache.length
+        if phases is not None:
+            self._check_phases(query_in, kv_in, kv_cache, phases)
         q = self._split_heads(self.w_q.forward(query_in), self.n_heads)
         k = self._split_heads(self.w_k.forward(kv_in), self.n_kv_heads)
         v = self._split_heads(self.w_v.forward(kv_in), self.n_kv_heads)
+        v_unrotated = None
+        if phases is not None and self.phase_values:
+            v_unrotated, v = v, rotate_pairs(v, phases)
 
         if self.diff_attn:
             q, k = self._split_halves(q), self._split_halves(k)
@@ -246,6 +269,11 @@ class MultiHeadAttention(Module):
         if self.rope is not None:
             q = self.rope.forward(q, offset)
             k = self.rope.forward(k, offset)
+
+        qk_unrotated = None
+        if phases is not None:
+            qk_unrotated = (q, k)
+            q, k = rotate_pairs(q, phases), rotate_pairs(k, phases)
 
         if self.qk_norm and not self.qk_norm_before_rope:
             q = self.q_norm.forward(q)
@@ -279,6 +307,13 @@ class MultiHeadAttention(Module):
         if self.diff_attn:
             context = self.sub_norm.forward(context) * (1.0 - self.lambda_init)
 
+        context_rotated = None
+        if phases is not None and self.phase_values:
+            context_rotated, context = (
+                context,
+                rotate_pairs(context, inverse_phases(phases)),
+            )
+
         if self.gate != "none":
             g = sigmoid(self._gate_heads(self.w_g.forward(query_in)))
             self._gate_cache = (context, g) if keep else None
@@ -290,19 +325,66 @@ class MultiHeadAttention(Module):
         # (a decoding forward saves nothing, so a backward after it fails loudly)
         self._cache = (q, k, v, probs, attn_dropped, mask) if keep else None
 
+        self._phase_cache = (
+            (phases, *qk_unrotated, v_unrotated, context_rotated)
+            if keep and phases is not None and qk_unrotated is not None
+            else None
+        )
+
         return out
+
+    def _check_phases(
+        self, query_in: Array, kv_in: Array, kv_cache: KVCache | None, phases: Array
+    ) -> None:
+        if self.rope is not None:
+            raise ValueError("phases replace RoPE: build the attention with rope=None")
+        if kv_cache is not None or self.diff_attn or self.n_rep != 1:
+            raise ValueError(
+                "phases need self-attention without a KV cache, "
+                "differential attention or grouped-query heads"
+            )
+        b, t = query_in.shape[0], query_in.shape[1]
+        if kv_in.shape[1] != t:
+            raise ValueError(
+                "phases are for self-attention: query_in and kv_in differ in length"
+            )
+        if tuple(phases.shape) != (b, self.n_heads, t, self.d_k):
+            raise ValueError(
+                f"phases {tuple(phases.shape)}, need {(b, self.n_heads, t, self.d_k)}"
+            )
 
     def backward(self, d_out: Array) -> tuple[Array, Array]:
         """Returns (d_query_in, d_kv_in).
 
         For self-attention the caller adds the two, since both inputs are the
         same tensor; for cross-attention d_kv_in is the gradient w.r.t. the
-        encoder memory.
+        encoder memory. After a forward with phases use ``backward_phases``.
         """
+        if self._phase_cache is not None:
+            raise RuntimeError(
+                "forward() had phases: call backward_phases() for their gradient"
+            )
+        d_query_in, d_kv_in, _ = self._backward(d_out)
+        return d_query_in, d_kv_in
+
+    def backward_phases(self, d_out: Array) -> tuple[Array, Array, Array]:
+        """Returns (d_query_in, d_kv_in, d_phases) after a forward with phases."""
+        if self._cache is not None and self._phase_cache is None:
+            raise RuntimeError("forward() had no phases: call backward()")
+        d_query_in, d_kv_in, d_phases = self._backward(d_out)
+        # set whenever a forward with phases cached anything
+        assert d_phases is not None
+        return d_query_in, d_kv_in, d_phases
+
+    def _backward(self, d_out: Array) -> tuple[Array, Array, Array | None]:
+        """(d_query_in, d_kv_in, d_phases), d_phases None without phases."""
         if self._cache is None:
             raise RuntimeError("backward() called before forward()")
 
         q, k, v, probs, attn_dropped, mask = self._cache
+
+        phased = self._phase_cache
+        d_phases = None
 
         d_context = self._split_heads(self.w_o.backward(d_out), self.n_heads)
 
@@ -319,6 +401,13 @@ class MultiHeadAttention(Module):
                 self._merge_gate(sigmoid_backward(g, d_g))
             )
             d_context = d_context * g
+
+        if phased is not None and phased[4] is not None:
+            phases, context_rotated = phased[0], phased[4]
+            d_context, d_inverse = rotate_pairs_backward(
+                d_context, context_rotated, inverse_phases(phases)
+            )
+            d_phases = inverse_phases(d_inverse)  # d/d(sin) flips sign with the phase
 
         if self.diff_attn:
             d_context = self.sub_norm.backward(d_context * (1.0 - self.lambda_init))
@@ -354,6 +443,16 @@ class MultiHeadAttention(Module):
             d_q = self.rope.backward(d_q)
             d_k = self.rope.backward(d_k)
 
+        if phased is not None:
+            phases, q_unrotated, k_unrotated, v_unrotated, _ = phased
+            d_q, d_from_q = rotate_pairs_backward(d_q, q_unrotated, phases)
+            d_k, d_from_k = rotate_pairs_backward(d_k, k_unrotated, phases)
+            d_from_qk = d_from_q + d_from_k
+            d_phases = d_from_qk if d_phases is None else d_phases + d_from_qk
+            if v_unrotated is not None:
+                d_v, d_from_v = rotate_pairs_backward(d_v, v_unrotated, phases)
+                d_phases = d_phases + d_from_v
+
         if self.qk_norm and self.qk_norm_before_rope:
             d_q = self.q_norm.backward(d_q)
             d_k = self.k_norm.backward(d_k)
@@ -369,4 +468,4 @@ class MultiHeadAttention(Module):
         d_kv_from_k = self.w_k.backward(self._merge_heads(d_k))
         d_kv_from_v = self.w_v.backward(self._merge_heads(d_v))
 
-        return d_query_in, d_kv_from_k + d_kv_from_v
+        return d_query_in, d_kv_from_k + d_kv_from_v, d_phases
