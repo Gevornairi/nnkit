@@ -29,6 +29,7 @@ from nnkit.base import (
 )
 from nnkit.base.module import CACHE_ATTRS
 from nnkit.layers import (
+    Conv2d,
     DropPath,
     LayerNorm,
     LayerScale,
@@ -221,7 +222,7 @@ def check_nothing_left() -> None:
 
 
 def check_non_array_state() -> None:
-    """Non-array state a trace leaves is reset too: dropout's identity marker, PatchEmbedding's shape."""
+    """Non-array state a trace leaves is reset too: dropout's identity marker, PatchEmbedding's and Conv2d's shapes."""
     seed(0)
     x = normal(1.0, (2, 5, D))
     drop = DropPath(0.5)
@@ -240,6 +241,9 @@ def check_non_array_state() -> None:
     patch = PatchEmbedding(2, 3, D)
     compile_fn(lambda t: patch.forward(t), patch)(normal(1.0, (2, 4, 4, 3)))
     assert patch._shape is None, f"PatchEmbedding._shape kept {patch._shape}"
+    conv = Conv2d(3, D, 3, 2)
+    compile_fn(lambda t: conv.forward(t), conv)(normal(1.0, (2, 4, 4, 3)))
+    assert conv._shape is None, f"Conv2d._shape kept {conv._shape}"
 
 
 def check_modes() -> None:

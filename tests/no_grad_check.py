@@ -29,6 +29,7 @@ from nnkit.base import (
 )
 from nnkit.base.module import CACHE_ATTRS
 from nnkit.layers import (
+    Conv2d,
     DeformableAttention,
     Dropout,
     DropPath,
@@ -73,6 +74,7 @@ def cases():
             lambda m, x: m.forward(image),
             False,
         ),
+        ("Conv2d", Conv2d(3, D, 3, 2), lambda m, x: m.forward(image), False),
         (
             "DeformableAttention",
             DeformableAttention(D, 4, 2),

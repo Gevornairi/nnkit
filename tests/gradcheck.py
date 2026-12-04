@@ -17,6 +17,7 @@ from nnkit.base import (
     xp,
 )
 from nnkit.layers import (
+    Conv2d,
     DecoderLayer,
     Embedding,
     EncoderLayer,
@@ -511,6 +512,30 @@ def check_patch_embedding() -> float:
     return relative_error(params, reference_grads(params, loss_of_model))
 
 
+def check_conv2d(
+    kernel: int, stride: int, padding: int | None, size: tuple[int, int]
+) -> float:
+    """Conv2d on a non-square image whose sides don't all fit the stride, image gradient included."""
+    seed(0)
+    conv = Conv2d(3, 5, kernel, stride, padding)
+    bias = conv.proj.bias
+    assert bias is not None
+    bias.value = normal(0.3, bias.shape)
+    image = Param(normal(1.0, (2, *size, 3)))
+    ho, wo = conv.out_size(*size)
+    weights = normal(1.0, (2, ho, wo, 5))
+    params = [image, *conv.parameters()]
+
+    def loss_of_model():
+        return (conv.forward(image.value) * weights).sum()
+
+    conv.zero_grad()
+    conv.forward(image.value)
+    image.grad = conv.backward(weights)
+
+    return relative_error(params, reference_grads(params, loss_of_model))
+
+
 def check_vit_block(norm: str, ffn: str, **attn_kwargs) -> float:
     """A pre-norm ViT block as ommata builds it, from image to output, every gradient checked.
 
@@ -698,6 +723,16 @@ def main() -> int:
     ]:
         report(f"layer {label}", check_layer(layer, d_out))
     report("patch embedding", check_patch_embedding())
+    for k, st, pad, size in [
+        (3, 1, None, (5, 6)),
+        (3, 2, 1, (7, 8)),
+        (3, 2, 0, (6, 9)),
+        (2, 2, 0, (4, 6)),
+        (1, 1, None, (3, 4)),
+        (5, 3, 2, (8, 7)),
+    ]:
+        report(f"conv2d kernel={k} stride={st} padding={pad} image={size}",
+               check_conv2d(k, st, pad, size))  # fmt: skip
     # a whole block sums many float32 terms into d_image; ~1e-4 on some seeds, a bug gives O(1)
     block_tol = 1e-3 if BACKEND == "mlx" else tol
     for norm, ffn, kwargs in [

@@ -10,7 +10,14 @@ import numpy as np
 
 from nnkit.activations import GELU
 from nnkit.base import BACKEND, DTYPE, asarray, normal, seed, to_numpy, xp
-from nnkit.layers import DropPath, Linear, MultiHeadAttention, PatchEmbedding, RoPE2D
+from nnkit.layers import (
+    Conv2d,
+    DropPath,
+    Linear,
+    MultiHeadAttention,
+    PatchEmbedding,
+    RoPE2D,
+)
 from nnkit.losses import (
     koleo_loss,
     random_directions,
@@ -215,12 +222,47 @@ def check_attention_max_score() -> None:
     assert to_numpy(normed.max_score).max() <= np.sqrt(d_k) * (1 + 1e-4)
 
 
+def check_conv2d() -> None:
+    """Conv2d equals a direct loop convolution (zero padding, stride), and PatchEmbedding when kernel = stride."""
+    seed(0)
+    for k, st, pad, (h, w) in [(3, 1, 1, (5, 6)), (3, 2, 1, (7, 8)), (5, 3, 2, (8, 7))]:
+        conv = Conv2d(3, 4, k, st, pad)
+        bias = conv.proj.bias
+        assert bias is not None
+        bias.value = normal(0.3, bias.shape)
+        x = to_numpy(normal(1.0, (2, h, w, 3)))
+        got = to_numpy(conv.forward(asarray(x, DTYPE)))
+        weight = to_numpy(conv.proj.weight.value).reshape(k, k, 3, 4)
+        xp_ = np.pad(x, [(0, 0), (pad, pad), (pad, pad), (0, 0)])
+        ho, wo = conv.out_size(h, w)
+        want = np.zeros((2, ho, wo, 4)) + to_numpy(bias.value)
+        for r in range(ho):
+            for c in range(wo):
+                window = xp_[:, r * st : r * st + k, c * st : c * st + k]
+                want[:, r, c] += np.einsum("bijc,ijco->bo", window, weight)
+        assert got.shape == want.shape, (got.shape, want.shape)
+        err = np.abs(got - want).max() / np.abs(want).max()
+        assert err < TOLERANCE, f"kernel {k} stride {st}: {err:.1e} from the loop"
+    patch, conv = PatchEmbedding(2, 3, 8), Conv2d(3, 8, 2, 2, 0)
+    conv.proj.weight.value, conv.proj.bias.value = (
+        patch.proj.weight.value,
+        patch.proj.bias.value,
+    )
+    image = normal(1.0, (2, 4, 6, 3))
+    a = to_numpy(patch.forward(image))
+    b = to_numpy(conv.forward(image)).reshape(a.shape)
+    assert np.abs(a - b).max() < TOLERANCE, (
+        "Conv2d(kernel = stride) differs from PatchEmbedding"
+    )
+
+
 def main():
     ok = True
     for check in (
         check_rope_2d,
         check_rope_2d_axes,
         check_patch_order,
+        check_conv2d,
         check_sinkhorn,
         check_ema,
         check_drop_path,
