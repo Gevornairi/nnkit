@@ -183,6 +183,50 @@ def check_sigreg() -> None:
     assert loss < 0.1 * min(collapsed, stretched), (loss, collapsed, stretched)
 
 
+def check_sigreg_groups() -> None:
+    """Groups: the mixed-direction statistic from its definition; equal to the shared one with equal directions; refuses bad counts."""
+    seed(0)
+    z = normal(1.0, (2, 64, 8))
+    groups = 4
+    # (groups, d, slices)
+    a = xp.stack([random_directions(8, 16) for _ in range(groups)])
+
+    # from the definition: one characteristic function per view and slot, over all
+    # 64 rows, each group of 16 rows projected on its own direction for the slot
+    t = np.linspace(-3.0, 3.0, 33)
+    zn, an = to_numpy(z).reshape(2, groups, 16, 8), to_numpy(a)
+    x = np.einsum("vgnd,gdm->vgnm", zn, an)[..., None] * t
+    phi = np.exp(1j * x).mean(axis=(1, 2))  # (views, slices, knots)
+    integrand = np.abs(phi - np.exp(-(t**2) / 2)) ** 2 * np.exp(-(t**2) / 2)
+    expected = (64 * np.trapezoid(integrand, t, axis=-1)).mean()
+    loss = float(sigreg_loss(z, directions=a, groups=groups)[0])
+    assert abs(loss - expected) / expected < TOLERANCE, (loss, expected)
+
+    # every group on the same directions: exactly the shared form
+    same = xp.stack([a[0]] * groups)
+    l1, d1 = sigreg_loss(z, directions=a[0])
+    lg, dg = sigreg_loss(z, directions=same, groups=groups)
+    assert abs(float(l1) - float(lg)) <= TOLERANCE * float(l1), (float(l1), float(lg))
+    assert (
+        np.abs(to_numpy(d1) - to_numpy(dg)).max()
+        <= TOLERANCE * np.abs(to_numpy(d1)).max()
+    )
+
+    # still a collapse test, with directions drawn inside
+    seed(1)
+    fine = float(sigreg_loss(z, n_slices=16, groups=groups)[0])
+    seed(1)
+    collapsed = float(sigreg_loss(z[:, :1] + 0 * z, n_slices=16, groups=groups)[0])
+    assert fine < 0.1 * collapsed, (fine, collapsed)
+
+    for bad in (0, 3, 128):
+        try:
+            sigreg_loss(z, groups=bad)
+        except ValueError:
+            continue
+        raise AssertionError(f"groups={bad} accepted")
+
+
 def check_view_invariance() -> None:
     """Zero when every view agrees; the center is the mean of the global views only."""
     seed(0)
@@ -268,6 +312,7 @@ def main():
         check_drop_path,
         check_gelu_and_koleo,
         check_sigreg,
+        check_sigreg_groups,
         check_view_invariance,
         check_attention_max_score,
     ):

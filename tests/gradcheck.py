@@ -664,6 +664,20 @@ def check_sigreg() -> float:
     return relative_error([z], reference_grads([z], loss_of_model))
 
 
+def check_sigreg_groups() -> float:
+    """SIGReg with 3 groups (each on its own 5 slices) on 2 views x 6 samples x 4 features."""
+    seed(0)
+    z = Param(normal(1.0, (2, 6, 4)))
+    a = xp.stack([random_directions(4, 5) for _ in range(3)])
+
+    def loss_of_model():
+        return sigreg_loss(z.value, directions=a, groups=3)[0]
+
+    z.grad = sigreg_loss(z.value, directions=a, groups=3)[1]
+
+    return relative_error([z], reference_grads([z], loss_of_model))
+
+
 def check_view_invariance(n_global: int | None) -> float:
     """LeJEPA's prediction term on 4 views; with 2 global views the center's gradient counts."""
     seed(0)
@@ -757,6 +771,7 @@ def main() -> int:
         report(f"gram remove_neg={remove_neg}", check_gram(remove_neg))
 
     report("sigreg", check_sigreg())
+    report("sigreg, 3 groups", check_sigreg_groups())
     for n_global in (None, 2):
         report(f"view invariance n_global={n_global}", check_view_invariance(n_global))
 

@@ -1,6 +1,6 @@
 [project]
 name = "nnkit"
-version = "0.17.0"
+version = "0.18.0"
 description = "From-scratch neural network toolkit with hand-written backward passes (MLX/CuPy/NumPy)"
 readme = "README.md"
 authors = [
