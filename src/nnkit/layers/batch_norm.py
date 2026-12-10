@@ -23,6 +23,8 @@ class BatchNorm(Module):
     The running statistics are ``Buffer``s: saved by ``Module.state``,
     restored by ``load_state`` and carried in and out of ``compile_fn``.
     ``gain`` starts at 1 and ``bias`` at 0; ``affine=False`` drops both.
+    An input whose last axis isn't ``d_model`` is refused (it would otherwise
+    broadcast silently against the per-feature statistics when it is 1).
     """
 
     def __init__(
@@ -35,6 +37,7 @@ class BatchNorm(Module):
         super().__init__()
         if not 0.0 <= momentum <= 1.0:
             raise ValueError(f"momentum must be in [0, 1], got {momentum}")
+        self.d_model = d_model
         self.affine = affine
         if affine:
             self.gain = Param(xp.ones(d_model))
@@ -49,6 +52,11 @@ class BatchNorm(Module):
         self._cache: tuple[Array, Array, bool] | None = None
 
     def forward(self, x: Array) -> Array:
+        if x.shape[-1] != self.d_model:
+            raise ValueError(
+                f"{type(self).__name__}({self.d_model}) got {x.shape[-1]} features "
+                f"(input shape {tuple(x.shape)})"
+            )
         dim = x.shape[-1]
         if self.training:
             n = x.size // dim

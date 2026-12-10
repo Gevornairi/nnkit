@@ -10,11 +10,14 @@ class RMSNorm(Module):
 
     LayerNorm without the mean subtraction and the bias; ``gain`` starts at 1.
     With ``gain=False`` there is no parameter and outputs have norm ``sqrt(d)``
-    (Llama 4's QK-Norm, which it calls L2Norm).
+    (Llama 4's QK-Norm, which it calls L2Norm). With ``gain``, an input whose
+    last axis isn't ``d_model`` is refused (with 1 it would broadcast silently);
+    without, nothing depends on ``d_model`` and any size works.
     """
 
     def __init__(self, d_model: int, eps: float = 1e-6, gain: bool = True) -> None:
         super().__init__()
+        self.d_model = d_model
         self.gain = Param(xp.ones(d_model)) if gain else None
         if self.gain is not None:
             self.register_params(self.gain)
@@ -22,6 +25,10 @@ class RMSNorm(Module):
         self._cache: tuple[Array, Array] | None = None  # (x_hat, 1/rms)
 
     def forward(self, x: Array) -> Array:
+        if self.gain is not None and x.shape[-1] != self.d_model:
+            raise ValueError(
+                f"RMSNorm({self.d_model}) got {x.shape[-1]} features (input shape {tuple(x.shape)})"
+            )
         inv_rms = 1.0 / xp.sqrt((x * x).mean(axis=-1, keepdims=True) + self.eps)
         x_hat = x * inv_rms
         self._cache = (x_hat, inv_rms) if grad_enabled() else None

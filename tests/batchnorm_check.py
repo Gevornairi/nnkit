@@ -8,7 +8,8 @@ last and moves the running statistics by ``momentum`` (variance unbiased),
 as written out in NumPy here; eval mode uses the running statistics and
 updates nothing; no_grad changes no output, still updates in training mode
 and keeps nothing for backward; ``state`` / ``load_state`` carry the running
-statistics; a one-row batch in training mode and a bad momentum are refused.
+statistics; a one-row batch in training mode, a bad momentum and an input
+with the wrong number of features (1 included) are refused in both modes.
 On MLX, ``compile_fn`` gives the plain output, gradients and running
 statistics in training and eval mode, and the running statistics carry from
 one compiled call to the next. Exits non-zero if any check fails.
@@ -128,11 +129,22 @@ def check_state() -> None:
     assert sorted(BatchNorm(D, affine=False).state()) == ["b0", "b1"]
 
 
+def _eval_layer() -> BatchNorm:
+    bn = layer()
+    bn.eval()
+    return bn
+
+
 def check_refused() -> None:
-    """One row per feature in training mode, and a momentum outside [0, 1]."""
+    """One row per feature in training mode, a momentum outside [0, 1], and a last axis
+    that isn't D in either mode (1 would otherwise broadcast against the statistics)."""
     for bad in (
         lambda: layer().forward(batch((1, D))),
         lambda: BatchNorm(D, momentum=1.5),
+        lambda: layer().forward(batch((10, 1))),
+        lambda: layer(affine=False).forward(batch((10, 1))),
+        lambda: layer().forward(batch((10, D + 1))),
+        lambda: _eval_layer().forward(batch((10, 1))),
     ):
         try:
             bad()

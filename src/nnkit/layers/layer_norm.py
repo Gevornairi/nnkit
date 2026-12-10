@@ -9,11 +9,13 @@ class LayerNorm(Module):
     """``y = gain * (x - mean(x)) / sqrt(var(x) + eps) + bias`` over the last axis.
 
     The original transformer / ViT norm; ``gain`` starts at 1 and ``bias`` at 0.
-    RMSNorm drops the mean subtraction and the bias.
+    RMSNorm drops the mean subtraction and the bias. An input whose last axis
+    isn't ``d_model`` is refused (with 1 it would broadcast silently).
     """
 
     def __init__(self, d_model: int, eps: float = 1e-6) -> None:
         super().__init__()
+        self.d_model = d_model
         self.gain = Param(xp.ones(d_model))
         self.bias = Param(xp.zeros(d_model))
         self.register_params(self.gain, self.bias)
@@ -21,6 +23,11 @@ class LayerNorm(Module):
         self._cache: tuple[Array, Array] | None = None  # (x_hat, 1/std)
 
     def forward(self, x: Array) -> Array:
+        if x.shape[-1] != self.d_model:
+            raise ValueError(
+                f"{type(self).__name__}({self.d_model}) got {x.shape[-1]} features "
+                f"(input shape {tuple(x.shape)})"
+            )
         centered = x - x.mean(axis=-1, keepdims=True)
         inv_std = 1.0 / xp.sqrt(
             (centered * centered).mean(axis=-1, keepdims=True) + self.eps
