@@ -1,5 +1,6 @@
 """Neural network layers with hand-written forward and backward passes."""
 
+from .batch_norm import BatchNorm
 from .conv2d import Conv2d
 from .decoder_layer import DecoderLayer
 from .deformable_attention import DeformableAttention
@@ -29,6 +30,7 @@ from .swiglu_feed_forward import SwiGLUFeedForward
 from .tied_projection import TiedProjection
 
 __all__ = [
+    "BatchNorm",
     "Conv2d",
     "DecoderLayer",
     "DeformableAttention",

@@ -17,6 +17,7 @@ from nnkit.base import (
     xp,
 )
 from nnkit.layers import (
+    BatchNorm,
     Conv2d,
     DecoderLayer,
     Embedding,
@@ -170,7 +171,14 @@ def check_attention(
 
 # one-input layers that check_layer accepts (Module itself declares no forward/backward)
 OneInputLayer = (
-    L2Norm | RMSNorm | LayerNorm | LayerScale | GELU | Linear | GELUFeedForward
+    L2Norm
+    | RMSNorm
+    | LayerNorm
+    | BatchNorm
+    | LayerScale
+    | GELU
+    | Linear
+    | GELUFeedForward
 )
 
 
@@ -191,6 +199,17 @@ def check_layer(layer: OneInputLayer, d_out: int = 8) -> float:
     x.grad = layer.backward(weights)
 
     return relative_error(params, reference_grads(params, loss_of_model))
+
+
+def check_batch_norm(affine: bool, training: bool) -> float:
+    """BatchNorm on (2, 3, 8): the six rows' statistics in training mode, random running
+    statistics in eval mode."""
+    seed(1)
+    layer = BatchNorm(8, affine=affine)
+    layer.running_mean.value = normal(0.5, (8,))
+    layer.running_var.value = xp.exp(normal(0.5, (8,)))
+    layer.train(training)
+    return check_layer(layer)
 
 
 def check_relative_position(**attn_kwargs) -> float:
@@ -736,6 +755,12 @@ def main() -> int:
         ("GELUFeedForward", GELUFeedForward(8, 32), 8),
     ]:
         report(f"layer {label}", check_layer(layer, d_out))
+    for affine in (True, False):
+        for training in (True, False):
+            report(
+                f"layer BatchNorm affine={affine} {'train' if training else 'eval'}",
+                check_batch_norm(affine, training),
+            )
     report("patch embedding", check_patch_embedding())
     for k, st, pad, size in [
         (3, 1, None, (5, 6)),
