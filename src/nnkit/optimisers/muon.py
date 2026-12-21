@@ -46,6 +46,16 @@ def split_muon_params(
     return muon, adamw
 
 
+def cautious(update: Array, value: Array) -> Array:
+    """``value`` where ``update`` and ``value`` agree in sign (their product >= 0), else 0.
+
+    Cautious Weight Decay's mask (Chen et al., arXiv 2510.12402, Algorithm 1:
+    ``I(u ⊙ x >= 0) ⊙ x``): decay applied only where the step itself moves
+    the weight towards zero, or where either is zero.
+    """
+    return value * (update * value >= 0).astype(value.dtype)
+
+
 class Muon:
     """Momentum whose update is orthogonalised per weight matrix (Jordan, 2024; Liu et al., 2025).
 
@@ -57,6 +67,12 @@ class Muon:
     directions the gradient rarely points along still learn. ``scale =
     0.2 * sqrt(max(rows, cols))`` matches the update RMS of AdamW (Liu et al.,
     2025), so AdamW's learning rate and weight decay carry over.
+
+    With ``cautious_wd`` (Cautious Weight Decay, Chen et al., arXiv
+    2510.12402, Muon+CWD): the decay only where the update and the weight
+    agree in sign, ``weight_decay * (update * value >= 0) * value``, entry by
+    entry, so it never pulls a weight against where the step moves it; the
+    paper keeps the baseline's ``weight_decay``. Off, the update is unchanged.
 
     Only for 2-D hidden weight matrices; embedding tables, the output head,
     routers and all 1-D parameters belong to AdamW (see ``split_muon_params``).
@@ -72,6 +88,7 @@ class Muon:
         nesterov: bool = True,
         weight_decay: float = 0.0,
         ns_steps: int = 5,
+        cautious_wd: bool = False,
     ) -> None:
         self.params = list(params)
         bad = [p.shape for p in self.params if p.value.ndim != 2]
@@ -80,6 +97,7 @@ class Muon:
         self.schedule = schedule
         self.momentum, self.nesterov = momentum, nesterov
         self.weight_decay, self.ns_steps = weight_decay, ns_steps
+        self.cautious_wd = cautious_wd
         self.step_count = 0
         self.m = [xp.zeros_like(p.value) for p in self.params]
         self.scales = [0.2 * max(p.shape) ** 0.5 for p in self.params]
@@ -95,7 +113,10 @@ class Muon:
             self.m[i] = self.momentum * self.m[i] + p.grad
             u = p.grad + self.momentum * self.m[i] if self.nesterov else self.m[i]
             update = self.scales[i] * newton_schulz(u, self.ns_steps)
-            p.value = p.value - lr * (update + self.weight_decay * p.value)
+            decay = p.value
+            if self.cautious_wd:
+                decay = cautious(update, p.value)
+            p.value = p.value - lr * (update + self.weight_decay * decay)
 
         materialize([p.value for p in self.params], self.m, grad_norm)
 

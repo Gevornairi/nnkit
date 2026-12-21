@@ -1,4 +1,4 @@
-"""Check nnkit's optimisers and schedules: Muon, Newton-Schulz, the WSD schedule.
+"""Check nnkit's optimisers and schedules: Muon, Newton-Schulz, cautious weight decay, the WSD schedule.
 
 python -m tests.optim_check
 
@@ -117,6 +117,57 @@ def check_split_muon_params() -> None:
     assert len(muon) + len(adamw) == len(model.parameters())
 
 
+def _step_once(make, value, grad, **kw) -> np.ndarray:
+    """One optimizer step at lr 0.1 on a fresh parameter; its new value."""
+    p = Param(asarray(value))
+    p.grad = asarray(grad)
+    make([p], lambda step: 0.1, **kw).step()
+    return to_numpy(p.value)
+
+
+def check_cautious_wd() -> None:
+    """Cautious Weight Decay: decay only where the update and the weight agree in sign.
+
+    x <- x - lr * (u + wd * 1[u * x >= 0] * x) (Chen et al., arXiv 2510.12402),
+    for Muon and AdamW; off, the plain decoupled decay. The update u is read
+    off a step with no decay (it doesn't depend on the decay).
+    """
+    rng = np.random.default_rng(0)
+    lr, wd = 0.1, 0.3
+    for make in (Muon, AdamW):
+        for shape in ((12, 20), (20, 12)):
+            x = rng.standard_normal(shape).astype(np.float32)
+            g = rng.standard_normal(shape).astype(np.float32)
+            bare = _step_once(make, x, g, weight_decay=0.0)
+            u = (x - bare) / lr
+            plain = _step_once(make, x, g, weight_decay=wd)
+            on = _step_once(make, x, g, weight_decay=wd, cautious_wd=True)
+            np.testing.assert_allclose(plain, x - lr * (u + wd * x), atol=1e-5)
+            # the sign of u read back is exact away from u = 0
+            clear = np.abs(u) > 1e-3 * np.abs(u).max()
+            want = x - lr * (u + wd * (u * x >= 0) * x)
+            np.testing.assert_allclose(on[clear], want[clear], atol=1e-5)
+            # where they disagree, the weight moves by the update alone
+            against = clear & (u * x < 0)
+            assert against.any() and (clear & (u * x > 0)).any()
+            np.testing.assert_allclose(on[against], bare[against], atol=1e-6)
+            assert not np.allclose(on, plain), make.__name__
+            # no decay to mask: the same as without it
+            none = _step_once(make, x, g, weight_decay=0.0, cautious_wd=True)
+            np.testing.assert_array_equal(none, bare)
+    # a zero update decays (the product is 0, and the indicator is >= 0)
+    x = rng.standard_normal((6, 6)).astype(np.float32)
+    zero = _step_once(AdamW, x, np.zeros_like(x), weight_decay=wd, cautious_wd=True)
+    np.testing.assert_allclose(zero, x * (1 - lr * wd), rtol=1e-6)
+    # AdamW never decays 1-D parameters, cautious or not
+    v = rng.standard_normal(8).astype(np.float32)
+    gv = rng.standard_normal(8).astype(np.float32)
+    np.testing.assert_array_equal(
+        _step_once(AdamW, v, gv, weight_decay=wd, cautious_wd=True),
+        _step_once(AdamW, v, gv, weight_decay=0.0),
+    )
+
+
 def check_wsd_schedule() -> None:
     for shape in ("sqrt", "linear"):
         s = WSDSchedule(
@@ -160,6 +211,7 @@ def main():
         check_muon_converges,
         check_muon_state_round_trip,
         check_split_muon_params,
+        check_cautious_wd,
         check_wsd_schedule,
     ):
         try:

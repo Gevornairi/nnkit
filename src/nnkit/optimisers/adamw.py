@@ -6,6 +6,7 @@ import numpy as np
 
 from ..base.backend import Array, asarray, materialize, to_numpy, xp
 from ..base.param import Param
+from .muon import cautious
 
 
 class AdamW:
@@ -20,6 +21,11 @@ class AdamW:
     RMSNorm gains. With ``weight_decay=0`` this is plain Adam. ``schedule``
     maps the 1-based step number to the learning rate.
 
+    With ``cautious_wd`` (Cautious Weight Decay, Chen et al., arXiv
+    2510.12402): the decay only where the Adam step and the weight agree in
+    sign (``muon.cautious``), entry by entry; the paper keeps the baseline's
+    ``weight_decay``. Off, the update is unchanged.
+
     The defaults (beta2 = 0.98, eps = 1e-9) are the original Transformer's.
     """
 
@@ -32,9 +38,11 @@ class AdamW:
         eps: float = 1e-9,
         clip_norm: float | None = None,
         weight_decay: float = 0.0,
+        cautious_wd: bool = False,
     ) -> None:
         self.params = list(params)
         self.schedule = schedule
+        self.cautious_wd = cautious_wd
         self.beta1, self.beta2, self.eps = beta1, beta2, eps
         self.clip_norm = clip_norm
         self.step_count = 0
@@ -72,9 +80,11 @@ class AdamW:
             self.v[i] = self.beta2 * self.v[i] + (1 - self.beta2) * (p.grad * p.grad)
             m_hat = self.m[i] / bias_corr1
             v_hat = self.v[i] / bias_corr2
-            p.value = p.value - lr * (
-                m_hat / (xp.sqrt(v_hat) + self.eps) + self.weight_decays[i] * p.value
-            )
+            update = m_hat / (xp.sqrt(v_hat) + self.eps)
+            decay = p.value
+            if self.cautious_wd:
+                decay = cautious(update, p.value)
+            p.value = p.value - lr * (update + self.weight_decays[i] * decay)
 
         materialize([p.value for p in self.params], self.m, self.v, grad_norm)
 
