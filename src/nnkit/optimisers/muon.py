@@ -11,17 +11,55 @@ from ..base.param import Param
 # quintic Newton-Schulz coefficients: push every singular value of X towards ~1 fast
 NS_COEFFS = (3.4445, -4.7750, 2.0315)
 
+# Polar Express (Amsel, Persson, Musco & Gower, arXiv 2505.16932, Appendix A;
+# code MIT): a minimax-optimal odd quintic per step for singular values in
+# [1e-3, 1], as printed there; later steps reuse the last (Newton-Schulz's own
+# quintic, fixed point 1). Recomputed from the paper's algorithm to float64
+# precision (rows 1-6 within 6e-15 relative, row 7 within 6e-12).
+POLAR_EXPRESS_RAW = (
+    (8.28721201814563, -23.595886519098837, 17.300387312530933),
+    (4.107059111542203, -2.9478499167379106, 0.5448431082926601),
+    (3.9486908534822946, -2.908902115962949, 0.5518191394370137),
+    (3.3184196573706015, -2.488488024314874, 0.51004894012372),
+    (2.300652019954817, -1.6689039845747493, 0.4188073119525673),
+    (1.891301407787398, -1.2679958271945868, 0.37680408948524835),
+    (1.8750014808534479, -1.2500016453999487, 0.3750001645474248),
+    (1.875, -1.25, 0.375),
+)
+# the paper's safety factor, p(x / 1.01), on all but the last: rounding can't
+# push a singular value past the interval the next quintic was fitted to
+POLAR_EXPRESS_COEFFS = tuple(
+    (a / 1.01, b / 1.01**3, c / 1.01**5) for a, b, c in POLAR_EXPRESS_RAW[:-1]
+) + (POLAR_EXPRESS_RAW[-1],)
 
-def newton_schulz(g: Array, steps: int = 5, eps: float = 1e-7) -> Array:
+
+def newton_schulz(
+    g: Array, steps: int = 5, eps: float = 1e-7, polar_express: bool = False
+) -> Array:
     """Approximately orthogonalise a matrix: U V^T of its SVD, using only matmuls.
 
     The result has g's singular vectors and all singular values near 1 (roughly
     0.7-1.2; exactness doesn't matter for the update). The iteration runs on the
     smaller Gram matrix, so tall matrices are transposed first.
+
+    With ``polar_express``, Polar Express's per-step quintics
+    (``POLAR_EXPRESS_COEFFS``, step t the t-th, the last repeated) in place of
+    the fixed one, and the input divided by its Frobenius norm times 1.01, as
+    the paper's code does: the same matmuls; after 5 steps, singular values
+    above 1e-3 of the input's Frobenius norm end in about [0.84, 1.12], where
+    the fixed quintic leaves them in about [0.47, 1.20]. Off, unchanged.
     """
-    a, b, c = NS_COEFFS
     tall = g.shape[0] > g.shape[1]
     x = g.T if tall else g
+    if polar_express:
+        x = x / (xp.sqrt((x * x).sum()) * 1.01 + eps)
+        last = len(POLAR_EXPRESS_COEFFS) - 1
+        for t in range(steps):
+            a, b, c = POLAR_EXPRESS_COEFFS[min(t, last)]
+            gram = x @ x.T
+            x = a * x + (b * gram + c * (gram @ gram)) @ x
+        return x.T if tall else x
+    a, b, c = NS_COEFFS
     x = x / (xp.sqrt((x * x).sum()) + eps)  # Frobenius norm: all singular values <= 1
     for _ in range(steps):
         gram = x @ x.T
@@ -74,6 +112,10 @@ class Muon:
     entry, so it never pulls a weight against where the step moves it; the
     paper keeps the baseline's ``weight_decay``. Off, the update is unchanged.
 
+    With ``polar_express``, ``newton_schulz`` runs Polar Express's per-step
+    quintics (Amsel et al., arXiv 2505.16932) in place of the fixed one: the
+    same ``ns_steps`` matmuls, the update closer to U V^T. Off, unchanged.
+
     Only for 2-D hidden weight matrices; embedding tables, the output head,
     routers and all 1-D parameters belong to AdamW (see ``split_muon_params``).
     No gradient clipping: the update's size doesn't depend on the gradient's.
@@ -89,6 +131,7 @@ class Muon:
         weight_decay: float = 0.0,
         ns_steps: int = 5,
         cautious_wd: bool = False,
+        polar_express: bool = False,
     ) -> None:
         self.params = list(params)
         bad = [p.shape for p in self.params if p.value.ndim != 2]
@@ -97,7 +140,7 @@ class Muon:
         self.schedule = schedule
         self.momentum, self.nesterov = momentum, nesterov
         self.weight_decay, self.ns_steps = weight_decay, ns_steps
-        self.cautious_wd = cautious_wd
+        self.cautious_wd, self.polar_express = cautious_wd, polar_express
         self.step_count = 0
         self.m = [xp.zeros_like(p.value) for p in self.params]
         self.scales = [0.2 * max(p.shape) ** 0.5 for p in self.params]
@@ -112,7 +155,9 @@ class Muon:
         for i, p in enumerate(self.params):
             self.m[i] = self.momentum * self.m[i] + p.grad
             u = p.grad + self.momentum * self.m[i] if self.nesterov else self.m[i]
-            update = self.scales[i] * newton_schulz(u, self.ns_steps)
+            update = self.scales[i] * newton_schulz(
+                u, self.ns_steps, polar_express=self.polar_express
+            )
             decay = p.value
             if self.cautious_wd:
                 decay = cautious(update, p.value)

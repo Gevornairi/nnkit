@@ -1,4 +1,4 @@
-"""Check nnkit's optimisers and schedules: Muon, Newton-Schulz, cautious weight decay, the WSD schedule.
+"""Check nnkit's optimisers and schedules: Muon, Newton-Schulz, Polar Express, cautious weight decay, the WSD schedule.
 
 python -m tests.optim_check
 
@@ -6,13 +6,15 @@ Exits non-zero if any check fails.
 """
 
 import itertools
+from math import sqrt
 from typing import Any
 
 import numpy as np
 
-from nnkit.base import Module, Param, asarray, normal, seed, to_numpy, xp
+from nnkit.base import BACKEND, Module, Param, asarray, normal, seed, to_numpy, xp
 from nnkit.layers import Embedding, Linear, RMSNorm
 from nnkit.optimisers import AdamW, Muon, WSDSchedule, newton_schulz, split_muon_params
+from nnkit.optimisers.muon import NS_COEFFS, POLAR_EXPRESS_COEFFS, POLAR_EXPRESS_RAW
 
 
 def check_newton_schulz() -> None:
@@ -168,6 +170,154 @@ def check_cautious_wd() -> None:
     )
 
 
+def _polar_express_table(
+    n: int, lower: float = 1e-3
+) -> list[tuple[float, float, float]]:
+    """Polar Express's quintics recomputed (arXiv 2505.16932, Appendix A's offline code).
+
+    Step t: the odd quintic closest to 1 in the max norm on [max(l, cushion), u]
+    (simplified Remez: equioscillation at l, q, r, u, with q and r moved to the
+    extrema until the error settles), rescaled so p(l) and p(u) straddle 1
+    equally; then l <- p(l), u <- 2 - l.
+    """
+    cushion = 0.02407327424182761
+    lo, hi, out = lower, 1.0, []
+    for _ in range(n):
+        left, right = max(lo, cushion * hi), hi
+        if left / right >= 1 - 5e-6:
+            a, b, c = 15 / 8 / right, -10 / 8 / right**3, 3 / 8 / right**5
+        else:
+            q, r = (3 * left + right) / 4, (left + 3 * right) / 4
+            err, old = np.inf, None
+            while old is None or abs(old - err) > 1e-15:
+                old = err
+                rows = [
+                    [x, x**3, x**5, s]
+                    for x, s in ((left, 1), (q, -1), (r, 1), (right, -1))
+                ]
+                a, b, c, err = np.linalg.solve(np.array(rows), np.ones(4))
+                q, r = np.sqrt(
+                    (-3 * b + np.array([-1, 1]) * sqrt(9 * b * b - 20 * a * c))
+                    / (10 * c)
+                )
+        k = 2 / ((a * lo + b * lo**3 + c * lo**5) + (a * hi + b * hi**3 + c * hi**5))
+        a, b, c = a * k, b * k, c * k
+        out.append((float(a), float(b), float(c)))
+        lo = a * lo + b * lo**3 + c * lo**5
+        hi = 2 - lo
+    return out
+
+
+def _polar_express_numpy(g: np.ndarray, steps: int) -> np.ndarray:
+    """The paper's iteration written out in NumPy float64, from POLAR_EXPRESS_RAW."""
+    scaled = [
+        (a / 1.01, b / 1.01**3, c / 1.01**5) for a, b, c in POLAR_EXPRESS_RAW[:-1]
+    ]
+    coeffs = scaled + [POLAR_EXPRESS_RAW[-1]] * max(1, steps - len(scaled))
+    x = g.T if g.shape[0] > g.shape[1] else g
+    x = x / (np.linalg.norm(x) * 1.01 + 1e-7)
+    for a, b, c in coeffs[:steps]:
+        gram = x @ x.T
+        x = a * x + (b * gram + c * gram @ gram) @ x
+    return x.T if g.shape[0] > g.shape[1] else x
+
+
+def check_polar_express() -> None:
+    """Polar Express (Amsel et al., arXiv 2505.16932): the table, the iteration, the gain.
+
+    The printed table recomputed from the paper's algorithm; the safety factor
+    on all but the last; ``newton_schulz(polar_express=True)`` against the
+    iteration written out (wide, tall, square; past the table's end the last
+    quintic repeats); closer to U V^T than the fixed quintic on a spread
+    spectrum; Muon's step with it; off, unchanged.
+    """
+    table = _polar_express_table(len(POLAR_EXPRESS_RAW) - 1)
+    np.testing.assert_allclose(
+        np.array(table[:6]), np.array(POLAR_EXPRESS_RAW[:6]), rtol=1e-13
+    )
+    np.testing.assert_allclose(
+        np.array(table[6]), np.array(POLAR_EXPRESS_RAW[6]), rtol=1e-10
+    )
+    # the last is Newton-Schulz's own quintic, fixed point 1
+    assert POLAR_EXPRESS_RAW[-1] == (15 / 8, -10 / 8, 3 / 8)
+    for raw, used in zip(
+        POLAR_EXPRESS_RAW[:-1], POLAR_EXPRESS_COEFFS[:-1], strict=True
+    ):
+        np.testing.assert_allclose(
+            used, (raw[0] / 1.01, raw[1] / 1.01**3, raw[2] / 1.01**5), rtol=1e-15
+        )
+    assert POLAR_EXPRESS_COEFFS[-1] == POLAR_EXPRESS_RAW[-1]
+    # the five quintics on scalars: [1e-3, 1] / 1.01 into about [0.84, 1.12]; the fixed one stalls
+    s = np.geomspace(1e-3, 1, 2001) / 1.01
+    pe, ns = s.copy(), s.copy()
+    for a, b, c in POLAR_EXPRESS_COEFFS[:5]:
+        pe = a * pe + b * pe**3 + c * pe**5
+    for _ in range(5):
+        ns = NS_COEFFS[0] * ns + NS_COEFFS[1] * ns**3 + NS_COEFFS[2] * ns**5
+    assert 0.83 < pe.min() and pe.max() < 1.13, (pe.min(), pe.max())
+    assert ns.min() < 0.5, ns.min()
+
+    # MLX's float32 matmuls sit ~1e-3 off a float64 reference for the fixed
+    # quintic too; Polar Express's first quintic (8.3, -23.6, 17.3) amplifies
+    # that 2-3 times (the paper's code runs it in bfloat16)
+    tol = 1e-2 if BACKEND == "mlx" else 2e-4
+    rng = np.random.default_rng(0)
+    for shape in ((16, 32), (48, 12), (24, 24)):
+        k = min(shape)
+        u, _ = np.linalg.qr(rng.standard_normal((shape[0], k)))
+        v, _ = np.linalg.qr(rng.standard_normal((shape[1], k)))
+        sv = np.geomspace(1e-3, 1, k)
+        g = (u * sv) @ v.T
+        for steps in (5, 10):
+            got = to_numpy(
+                newton_schulz(asarray(g.astype(np.float32)), steps, polar_express=True)
+            )
+            np.testing.assert_allclose(got, _polar_express_numpy(g, steps), atol=tol)
+        on = to_numpy(newton_schulz(asarray(g.astype(np.float32)), polar_express=True))
+        off = to_numpy(newton_schulz(asarray(g.astype(np.float32))))
+        target = u @ v.T
+        err_on, err_off = (
+            np.linalg.norm(on - target, 2),
+            np.linalg.norm(off - target, 2),
+        )
+        assert err_on < 0.7 * err_off, (shape, err_on, err_off)
+        # directions inside the fitted interval land near 1
+        along = np.einsum("ji,jk,ki->i", u, on, v)
+        inside = sv / (np.linalg.norm(sv) * 1.01) >= 1e-3
+        assert inside.sum() >= k // 2
+        assert np.all((0.83 < along[inside]) & (along[inside] < 1.13)), (
+            shape,
+            along[inside],
+        )
+        np.testing.assert_array_equal(
+            to_numpy(newton_schulz(asarray(g.astype(np.float32)), polar_express=False)),
+            off,
+        )
+
+    # Muon: the step is lr * scale * the Polar Express update; off, the fixed quintic's
+    lr = 0.1
+    for shape in ((12, 20), (20, 12)):
+        x = rng.standard_normal(shape).astype(np.float32)
+        gr = rng.standard_normal(shape).astype(np.float32)
+        scale = 0.2 * max(shape) ** 0.5
+        for flag in (False, True):
+            p = Param(asarray(x))
+            p.grad = asarray(gr)
+            Muon([p], lambda step: lr, nesterov=False, polar_express=flag).step()
+            want = x - lr * scale * to_numpy(
+                newton_schulz(asarray(gr), polar_express=flag)
+            )
+            np.testing.assert_allclose(to_numpy(p.value), want, atol=1e-6)
+        assert not np.allclose(
+            _step_once(Muon, x, gr, polar_express=True),
+            _step_once(Muon, x, gr),
+            atol=1e-4,
+        )
+        np.testing.assert_array_equal(
+            _step_once(Muon, x, gr, polar_express=False), _step_once(Muon, x, gr)
+        )
+
+
 def check_wsd_schedule() -> None:
     for shape in ("sqrt", "linear"):
         s = WSDSchedule(
@@ -212,6 +362,7 @@ def main():
         check_muon_state_round_trip,
         check_split_muon_params,
         check_cautious_wd,
+        check_polar_express,
         check_wsd_schedule,
     ):
         try:
