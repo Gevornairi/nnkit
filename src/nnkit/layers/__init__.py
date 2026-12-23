@@ -2,6 +2,7 @@
 
 from .batch_norm import BatchNorm
 from .conv2d import Conv2d
+from .cosine_linear import CosineLinear
 from .decoder_layer import DecoderLayer
 from .deformable_attention import DeformableAttention
 from .drop_path import DropPath
@@ -32,6 +33,7 @@ from .tied_projection import TiedProjection
 __all__ = [
     "BatchNorm",
     "Conv2d",
+    "CosineLinear",
     "DecoderLayer",
     "DeformableAttention",
     "DropPath",
